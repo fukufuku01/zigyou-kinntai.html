@@ -110,7 +110,10 @@
   .preview-pill { font-size:13px; color:var(--text-secondary); padding:8px 14px; background:var(--bg-secondary); border-radius:var(--radius-md); }
   .user-info-bar { display:flex; align-items:center; gap:10px; padding:12px 16px; background:var(--blue-light); border-radius:var(--radius-md); margin-bottom:1rem; font-size:13px; color:var(--blue-dark); }
   .user-avatar { width:32px; height:32px; border-radius:50%; background:var(--blue); color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex-shrink:0; }
-  .summary-row { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:1rem; }
+  .summary-row { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:1rem; }
+  .summary-cell.pay { background:var(--blue-light); }
+  .summary-cell.pay .s-value { color:var(--blue-dark); }
+  .summary-cell .s-sub { font-size:11px; color:var(--text-tertiary); margin-top:2px; }
   @media(max-width:520px){ .summary-row { grid-template-columns:repeat(2,1fr); } }
   .wage-chip { margin-left:auto; background:var(--bg); border-radius:var(--radius-md); padding:4px 10px; font-size:12px; white-space:nowrap; }
   .wage-chip strong { font-size:15px; }
@@ -206,6 +209,8 @@
         <div class="summary-cell"><div class="s-label">総実働時間</div><div class="s-value">—</div></div>
         <div class="summary-cell"><div class="s-label">総休憩時間</div><div class="s-value">—</div></div>
         <div class="summary-cell"><div class="s-label">現在の時給</div><div class="s-value">—</div></div>
+        <div class="summary-cell pay"><div class="s-label">給与合計</div><div class="s-value">—</div></div>
+        <div class="summary-cell"><div class="s-label">記録件数</div><div class="s-value">—</div></div>
       </div>
       <div class="table-wrap">
         <table>
@@ -385,6 +390,7 @@ window.addRecord = async () => {
 
 // ════════ 現在の時給 ════════
 let currentWage = null;   // null=未取得, 0=未設定
+let wageHist = null;      // [{from, wage}] 昇順
 function wageText() { return currentWage === null ? '—' : (currentWage > 0 ? '¥' + currentWage.toLocaleString() : '未設定'); }
 async function loadWage() {
   try {
@@ -394,9 +400,25 @@ async function loadWage() {
     let w = hist.length ? hist[0].wage : 0;
     for (const h of hist) { if (h.from <= today) w = h.wage; else break; }
     currentWage = w || 0;
-  } catch (e) { console.error(e); currentWage = null; }
+    wageHist = hist;
+  } catch (e) { console.error(e); currentWage = null; wageHist = null; }
   const el = $('wage-now'); if (el) el.textContent = wageText();
   if ($('tab-myrecords').classList.contains('active')) renderMyRecords();
+}
+
+// 記録日時点の時給（適用開始日より前なら最初の時給）
+function wageOn(date) {
+  if (!wageHist || !wageHist.length) return 0;
+  let w = wageHist[0].wage;
+  for (const h of wageHist) { if (h.from <= date) w = h.wage; else break; }
+  return w || 0;
+}
+// 給与合計：時給ごとに実働を合算してから円未満を四捨五入（管理者画面と同じ計算）
+function payOf(recs) {
+  const g = new Map();
+  recs.forEach(r => { const w = wageOn(r.date); g.set(w, (g.get(w) || 0) + workOf(r)); });
+  let pay = 0; g.forEach((m, w) => { if (w > 0) pay += Math.round(m / 60 * w); });
+  return pay;
 }
 
 // ════════ 選択日の記録（リアルタイム） ════════
@@ -453,8 +475,18 @@ async function renderMyRecords() {
     const days = new Set(recs.map(r => r.date)).size;
     const work = recs.reduce((s, r) => s + workOf(r), 0);
     const brk  = recs.reduce((s, r) => s + (parseInt(r.break) || 0), 0);
-    $('my-summary').innerHTML = [['出勤日数', days + ' 日'], ['総実働時間', minToH(work) + ' h'], ['総休憩時間', (Math.round(brk / 6) / 10) + ' h'], ['現在の時給', wageText()]]
-      .map(([l, v]) => '<div class="summary-cell"><div class="s-label">' + l + '</div><div class="s-value">' + v + '</div></div>').join('');
+    const payText = wageHist === null ? '—' : (wageHist.length ? '¥' + payOf(recs).toLocaleString() : '時給未設定');
+    const cells = [
+      ['出勤日数', days + ' 日', ''],
+      ['総実働時間', minToH(work) + ' h', Math.floor(work / 60) + '時間' + (work % 60) + '分'],
+      ['総休憩時間', (Math.round(brk / 6) / 10) + ' h', ''],
+      ['現在の時給', wageText(), ''],
+      ['給与合計', payText, (month ? month.replace('-', '年') + '月分' : '全期間') + '・税引前', 'pay'],
+      ['記録件数', recs.length + ' 件', '']
+    ];
+    $('my-summary').innerHTML = cells.map(([l, v, sub, cls]) =>
+      '<div class="summary-cell' + (cls ? ' ' + cls : '') + '"><div class="s-label">' + l + '</div><div class="s-value">' + esc(v) + '</div>' +
+      (sub ? '<div class="s-sub">' + esc(sub) + '</div>' : '') + '</div>').join('');
 
     if (!recs.length) { body.innerHTML = '<tr><td colspan="7"><div class="empty">この月の記録がありません</div></td></tr>'; count.textContent = ''; return; }
     body.innerHTML = recs.map(r => '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.start) + '</td><td>' + endLabel(r) + '</td>' +
