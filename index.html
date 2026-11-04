@@ -110,7 +110,10 @@
   .preview-pill { font-size:13px; color:var(--text-secondary); padding:8px 14px; background:var(--bg-secondary); border-radius:var(--radius-md); }
   .user-info-bar { display:flex; align-items:center; gap:10px; padding:12px 16px; background:var(--blue-light); border-radius:var(--radius-md); margin-bottom:1rem; font-size:13px; color:var(--blue-dark); }
   .user-avatar { width:32px; height:32px; border-radius:50%; background:var(--blue); color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex-shrink:0; }
-  .summary-row { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:1rem; }
+  .summary-row { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:1rem; }
+  @media(max-width:520px){ .summary-row { grid-template-columns:repeat(2,1fr); } }
+  .wage-chip { margin-left:auto; background:var(--bg); border-radius:var(--radius-md); padding:4px 10px; font-size:12px; white-space:nowrap; }
+  .wage-chip strong { font-size:15px; }
   .summary-cell { background:var(--bg-secondary); border-radius:var(--radius-md); padding:12px 8px; text-align:center; }
   .summary-cell .s-label { font-size:11px; color:var(--text-secondary); margin-bottom:4px; }
   .summary-cell .s-value { font-size:18px; font-weight:600; }
@@ -202,6 +205,7 @@
         <div class="summary-cell"><div class="s-label">出勤日数</div><div class="s-value">—</div></div>
         <div class="summary-cell"><div class="s-label">総実働時間</div><div class="s-value">—</div></div>
         <div class="summary-cell"><div class="s-label">総休憩時間</div><div class="s-value">—</div></div>
+        <div class="summary-cell"><div class="s-label">現在の時給</div><div class="s-value">—</div></div>
       </div>
       <div class="table-wrap">
         <table>
@@ -220,7 +224,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import {
-  getFirestore, collection, doc, addDoc, getDocs, deleteDoc, query, where, onSnapshot
+  getFirestore, collection, doc, addDoc, getDocs, getDoc, deleteDoc, query, where, onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -324,7 +328,9 @@ function showApp() {
   $('my-month').value = localDate().slice(0, 7);
   $('header-date').textContent = new Date().toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
   const ini = me.name.split(/[\s　]+/).map(s => s[0] || '').join('').slice(0, 2);
-  $('user-info-bar').innerHTML = '<div class="user-avatar">' + esc(ini) + '</div><div><strong>' + esc(me.name) + '</strong> さんとしてログイン中</div>';
+  $('user-info-bar').innerHTML = '<div class="user-avatar">' + esc(ini) + '</div><div><strong>' + esc(me.name) + '</strong> さんとしてログイン中</div>' +
+    '<div class="wage-chip">時給 <strong id="wage-now">…</strong></div>';
+  loadWage();
   if (!inited) {
     ['f-start', 'f-end', 'f-break', 'f-overnight'].forEach(id => $(id).addEventListener('input', updatePreview));
     $('f-overnight').addEventListener('change', updatePreview);
@@ -376,6 +382,22 @@ window.addRecord = async () => {
   } catch (e) { console.error(e); showMsg('input-msg', 'error', '保存に失敗しました：' + errText(e)); }
   finally { btn.disabled = false; btn.textContent = '記録を追加'; }
 };
+
+// ════════ 現在の時給 ════════
+let currentWage = null;   // null=未取得, 0=未設定
+function wageText() { return currentWage === null ? '—' : (currentWage > 0 ? '¥' + currentWage.toLocaleString() : '未設定'); }
+async function loadWage() {
+  try {
+    const snap = await getDoc(doc(db, 'wages', me.id));
+    const today = localDate();
+    const hist = (snap.exists() ? (snap.data().history || []) : []).slice().sort((a, b) => a.from.localeCompare(b.from));
+    let w = hist.length ? hist[0].wage : 0;
+    for (const h of hist) { if (h.from <= today) w = h.wage; else break; }
+    currentWage = w || 0;
+  } catch (e) { console.error(e); currentWage = null; }
+  const el = $('wage-now'); if (el) el.textContent = wageText();
+  if ($('tab-myrecords').classList.contains('active')) renderMyRecords();
+}
 
 // ════════ 選択日の記録（リアルタイム） ════════
 function rowActions(r) {
@@ -431,7 +453,7 @@ async function renderMyRecords() {
     const days = new Set(recs.map(r => r.date)).size;
     const work = recs.reduce((s, r) => s + workOf(r), 0);
     const brk  = recs.reduce((s, r) => s + (parseInt(r.break) || 0), 0);
-    $('my-summary').innerHTML = [['出勤日数', days + ' 日'], ['総実働時間', minToH(work) + ' h'], ['総休憩時間', (Math.round(brk / 6) / 10) + ' h']]
+    $('my-summary').innerHTML = [['出勤日数', days + ' 日'], ['総実働時間', minToH(work) + ' h'], ['総休憩時間', (Math.round(brk / 6) / 10) + ' h'], ['現在の時給', wageText()]]
       .map(([l, v]) => '<div class="summary-cell"><div class="s-label">' + l + '</div><div class="s-value">' + v + '</div></div>').join('');
 
     if (!recs.length) { body.innerHTML = '<tr><td colspan="7"><div class="empty">この月の記録がありません</div></td></tr>'; count.textContent = ''; return; }
